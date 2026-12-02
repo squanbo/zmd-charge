@@ -32,6 +32,20 @@ public static class Localization
     public static string TitleSaver => IsChinese ? "省电模式" : "Power Saving Mode";
     public static string TagLineBattery => IsChinese ? "/// 电池模式" : "/// BATTERY MODE";
     public static string TitleBattery => IsChinese ? "电池模式" : "Battery Mode";
+    public static string BatteryTimeUnknown => IsChinese ? "剩余时间暂不可用" : "Remaining time unavailable";
+    public static string BatteryCharging => IsChinese ? "正在充电" : "Charging";
+    public static string BatteryExternalPower => IsChinese ? "已接通电源" : "Plugged in";
+    public static string BatteryAbsent => IsChinese ? "无电池" : "No battery";
+    public static string PowerDraw(double watts) => IsChinese ? $"功耗 {watts:F0} W" : $"Power {watts:F0} W";
+    public static string BatteryTimeRemaining(TimeSpan time)
+    {
+        int minutes = (int)Math.Ceiling(Math.Max(0, time.TotalMinutes));
+        int hours = minutes / 60;
+        int remainder = minutes % 60;
+        return IsChinese
+            ? hours > 0 ? $"预计剩余 {hours}小时{remainder:00}分" : $"预计剩余 {minutes}分钟"
+            : hours > 0 ? $"Est. remaining {hours}h {remainder:00}m" : $"Est. remaining {minutes}m";
+    }
 
     // ---- 适配器 ----
     public static string BuiltInAdapterName => IsChinese ? "本机电池" : "Built-in Battery";
@@ -50,6 +64,12 @@ public static class Localization
     public static string TabNotifications => IsChinese ? "通知" : "Notifications";
     public static string TabAbout => IsChinese ? "关于" : "About";
     public static string LabelScale => IsChinese ? "全局缩放" : "Global Scale";
+    public static string UnclickedTimeout => IsChinese ? "未点击时（秒）" : "Before clicking (seconds)";
+    public static string ClickedTimeout => IsChinese ? "点击后（秒）" : "After clicking (seconds)";
+    public static string NeverTimeout => IsChinese ? "不超时" : "Never";
+    public static string TimeoutDescription => IsChinese
+        ? "未点击时从弹出开始计时；点击后从最近一次点击计时。双击可随时关闭。"
+        : "Before clicking: timed from appearance. After clicking: timed from the last click. Double-click to dismiss.";
     public static string LabelDuration => IsChinese ? "显示时长（秒）" : "Display Duration (s)";
     public static string LabelPosition => IsChinese ? "HUD 位置" : "HUD Position";
     public static string LabelMonitor => IsChinese ? "显示器" : "Monitor";

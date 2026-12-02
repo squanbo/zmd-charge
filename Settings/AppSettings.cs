@@ -4,8 +4,14 @@ public sealed record AppSettings
 {
     public double GlobalScale { get; init; } = 0.8;
 
-    /// <summary>HUD 总时长（秒）。前段入场动画保持固定节奏，停留段随该值伸缩。</summary>
+    /// <summary>旧版显示时长兼容值，同时用于内部动画时间线。</summary>
     public double DisplayDurationSeconds { get; init; } = 6.0;
+
+    /// <summary>未点击的关闭倒计时；null 继承旧版时长，0 表示不超时。</summary>
+    public double? UnclickedTimeoutSeconds { get; init; }
+
+    /// <summary>最近一次点击后的关闭倒计时；0 表示不超时。</summary>
+    public double ClickedTimeoutSeconds { get; init; } = 0;
 
     /// <summary>回弹强度 0~0.5。映射到 KS_BackOut 第二控制点 Y = 1 + 值，越大过冲越明显。</summary>
     public double BounceStrength { get; init; } = 0.275;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,6 +65,15 @@ public partial class HudWindow : Window
     /// <summary>本轮展示的插件适配器药丸（主药丸之外，一适配器一粒）。</summary>
     private readonly List<Border> _extraPills = [];
     private readonly WindowsHudRegion _inputRegion;
+    private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _singleClickTimer;
+    private readonly DispatcherTimer _timeoutTimer;
+    private bool _hasInteracted;
+    private readonly Stopwatch _batteryAge = new();
+    private BatterySnapshot? _displayBattery;
+    private CancellationTokenSource? _panelCts;
+    private CancellationTokenSource? _dismissCts;
+    private bool _dismissing;
 
     /// <summary>本轮播放已过去的墙钟时间：判断开场是否走完、是否还在 C 态停留段。</summary>
     private readonly Stopwatch _playClock = new();
@@ -86,13 +96,39 @@ public partial class HudWindow : Window
         _isDesktop = isDesktop;
         InitializeComponent();
         _inputRegion = new WindowsHudRegion(this, GetRegionShapes);
+        _clockTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal,
+            (_, _) => UpdateTimeDisplay());
+        _singleClickTimer = new DispatcherTimer(DispatcherPriority.Input);
+        _timeoutTimer = new DispatcherTimer(DispatcherPriority.Normal);
+        _timeoutTimer.Tick += (_, _) =>
+        {
+            _timeoutTimer.Stop();
+            _ = DismissAsync();
+        };
+        _singleClickTimer.Tick += (_, _) =>
+        {
+            _singleClickTimer.Stop();
+            if (IsVisible && !_dismissing) TogglePanel();
+        };
+        DateTimeText.SizeChanged += (_, _) => UpdateTimeDisplay();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty) return;
+            if (IsVisible)
+            {
+                UpdateTimeDisplay();
+                _clockTimer.Start();
+            }
+            else StopHudActivity();
+        };
+        Closed += (_, _) => StopHudActivity();
 
         TagLineText.Text = Localization.TagLine;
         TitleText.Text = Localization.TitleMode;
 
         // 原生窗口区域负责将空白处的点击交给下层窗口；此处保留数字层的冒泡点击。
         HudStack.Cursor = new Cursor(StandardCursorType.Hand);
-        HudStack.PointerPressed += (_, _) => TogglePanel();
+        HudStack.PointerPressed += OnHudPointerPressed;
 
         _fpsEnabled = Array.Exists(Environment.GetCommandLineArgs(), a => a == "--show-fps");
         if (_fpsEnabled)
@@ -116,6 +152,8 @@ public partial class HudWindow : Window
         // 更新本地化文本（可能语言变了）
         TagLineText.Text = Localization.TagLine;
         TitleText.Text = Localization.TitleMode;
+        UpdateTimeDisplay();
+        if (IsVisible) RestartTimeout();
     }
 
     // ---------------- 动画播放 ----------------
@@ -145,7 +183,6 @@ public partial class HudWindow : Window
             HudAnimations.SimplePillAppear(o).RunAsync(Pill, ct),
             HudAnimations.SimpleFadeIn(o).RunAsync(BoltIcon, ct),
             HudAnimations.SimpleFadeIn(o).RunAsync(NumHost, ct),
-            HudAnimations.SimpleScaleOut(o).RunAsync(ScaleHost, ct),
         };
         tasks.AddRange(_extraPills.Select(
             (pill, i) => HudAnimations.ExtraPillSimple(o, i).RunAsync(pill, ct)));
@@ -159,10 +196,7 @@ public partial class HudWindow : Window
             return;
         }
 
-        if (!ct.IsCancellationRequested && IsVisible)
-            Hide();
-
-        _play = PlayKind.None;
+        // Visibility is owned by the configured timeout, independent of animation duration.
     }
 
     public async Task ShowAndPlayAsync(
@@ -196,8 +230,8 @@ public partial class HudWindow : Window
 
         // 已经在播完整三态动画：不重播入场。重播会把上一轮动画整条撤掉 —— 属性回落到
         // "不可见"的局部值，画面先"灭"一下、再等 0.24s 才有电标弹出，连按快捷键时看到
-        // 的就是这个。这里改成续住停留，见 ContinueDwellAsync。
-        if (!replayIntro && _play == PlayKind.Full && IsVisible && await ContinueDwellAsync(o))
+        // 的就是这个。这里改成续住停留，见 ContinueDwell。
+        if (!replayIntro && _play == PlayKind.Full && IsVisible && ContinueDwell())
             return;
 
         _cts?.Cancel();
@@ -237,7 +271,6 @@ public partial class HudWindow : Window
             HudAnimations.PillAppear(o).RunAsync(Pill, ct),
             HudAnimations.PillHeight(o).RunAsync(Pill, ct),
             HudAnimations.PillHeight(o).RunAsync(RippleHost, ct),
-            HudAnimations.ScaleOut(o).RunAsync(ScaleHost, ct),
             HudAnimations.BoltIcon(o).RunAsync(BoltIcon, ct),
             HudAnimations.RippleHost(o).RunAsync(RippleHost, ct),
             HudAnimations.CircleForm(o).RunAsync(CircleForm, ct),
@@ -263,57 +296,47 @@ public partial class HudWindow : Window
             return;
         }
 
-        if (!ct.IsCancellationRequested && IsVisible)
-            Hide();
-
-        _play = PlayKind.None;
+        // Keep the final state visible until timeout, a double-click, or the next playback.
     }
 
     /// <summary>
     /// 播放中再次唤起：不重播开场，改为"续住"当前画面。
     ///
-    /// 只有正处在 C 态停留段（开场已走完、收尾还没开始）才续 —— 这段时间里 17 路动画
-    /// 全是静止值，把 C 态钉成局部值后画面与刚才逐像素一致，再重跑一遍「停留 → 收尾」，
-    /// 等于把停留计时重新开始，全程没有画面断裂。开场中、或已经进入收尾之后返回 false，
-    /// 交由调用方走正常重播（那时屏上本来就没内容 / 正在缩没，重播看不到闪灭）。
+    /// 开场结束后固定 C 态并重置关闭倒计时；是否一直显示由超时设置决定。
+    /// 开场中返回 false，由调用方正常重播。
     /// </summary>
     /// <returns>true = 已接管本次唤起（调用方直接返回）；false = 请调用方走正常重播。</returns>
-    private async Task<bool> ContinueDwellAsync(AnimationOptions o)
+    private bool ContinueDwell()
     {
         double elapsed = _playClock.Elapsed.TotalSeconds;
-        if (elapsed < HudAnimations.IntroSeconds || elapsed >= HudAnimations.CloseStartSeconds(o))
+        if (elapsed < HudAnimations.IntroSeconds)
             return false;
 
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
 
         // 撤掉动画后属性会回落到局部值：先把 C 态钉住，否则整块 HUD 会瞬间变成不可见
         ApplyCState();
 
-        _playClock.Restart();
-
-        try
-        {
-            await HudAnimations.DwellTail(o).RunAsync(ScaleHost, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            return true;
-        }
-
-        _play = PlayKind.None;
-        if (!ct.IsCancellationRequested && IsVisible)
-            Hide();
-
+        RestartTimeout();
         return true;
     }
 
     private async Task DismissAsync()
     {
+        if (_dismissing || !IsVisible) return;
+        _dismissing = true;
+        _singleClickTimer.Stop();
+        _timeoutTimer.Stop();
         _cts?.Cancel();
+        _panelCts?.Cancel();
+        StopPanelTimer();
         _play = PlayKind.None;
+        _dismissCts?.Cancel();
+        _dismissCts?.Dispose();
+        _dismissCts = new CancellationTokenSource();
+        var ct = _dismissCts.Token;
 
         var fade = new Animation
         {
@@ -327,8 +350,56 @@ public partial class HudWindow : Window
             },
         };
 
-        await fade.RunAsync(Root);
-        Hide();
+        try
+        {
+            await fade.RunAsync(Root, ct);
+            if (!ct.IsCancellationRequested) Hide();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (!ct.IsCancellationRequested) _dismissing = false;
+        }
+    }
+
+    private void OnHudPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(HudStack).Properties.IsLeftButtonPressed || _dismissing) return;
+        e.Handled = true;
+        _hasInteracted = true;
+        RestartTimeout();
+        _singleClickTimer.Stop();
+        if (e.ClickCount % 2 == 0)
+        {
+            _ = DismissAsync();
+            return;
+        }
+        // Delay the single action until a second click can no longer belong to this gesture.
+        _singleClickTimer.Interval = PlatformSettings?.GetDoubleTapTime(e.Pointer.Type)
+            ?? TimeSpan.FromMilliseconds(500);
+        _singleClickTimer.Start();
+    }
+
+    private void StopHudActivity()
+    {
+        _clockTimer.Stop();
+        _singleClickTimer.Stop();
+        _timeoutTimer.Stop();
+        StopPanelTimer();
+        _cts?.Cancel();
+        _panelCts?.Cancel();
+        _dismissCts?.Cancel();
+    }
+
+    private void RestartTimeout()
+    {
+        _timeoutTimer.Stop();
+        double seconds = _hasInteracted ? _settings.ClickedTimeoutSeconds
+            : _settings.UnclickedTimeoutSeconds ?? _settings.DisplayDurationSeconds;
+        if (seconds == 0) return;
+        if (!double.IsFinite(seconds)) seconds = 6;
+        _timeoutTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 3600));
+        _timeoutTimer.Start();
     }
 
     // ---------------- 数据绑定 ----------------
@@ -347,6 +418,9 @@ public partial class HudWindow : Window
 
     private void ApplyBattery(BatterySnapshot? snap)
     {
+        _displayBattery = snap;
+        _batteryAge.Restart();
+        UpdateTimeDisplay();
         double fraction = 0d;
         double loadPercent = 0d;
         bool noBattery = snap is null || !snap.HasBattery;
@@ -355,16 +429,12 @@ public partial class HudWindow : Window
         {
             // 台式机 / 读不到电池：功耗模式（来自 dev），显示整机瓦数与设备负载
             var load = _perfProvider?.Invoke();
-            WhValueText.Text = load?.Watts is { } w ? w.ToString("F0") : "--";
-            WhMaxText.Text = "W";
             loadPercent = load?.LoadPercent ?? 0d;
             PercentText.Text = load is null ? "--" : loadPercent.ToString("F0");
             fraction = Math.Clamp(loadPercent / 100d, 0d, 1d);
         }
         else if (snap is not null)
         {
-            WhValueText.Text = (snap.RemainingWh * 1000).ToString("F0");
-            WhMaxText.Text = $"/{snap.FullWh * 1000:F0}";
             PercentText.Text = snap.Percent.ToString();
             fraction = Math.Clamp(snap.Percent / 100d, 0d, 1d);
         }
@@ -382,6 +452,42 @@ public partial class HudWindow : Window
         // 台式机 / 读不到电池：徽章显示开发板
         BadgeLaptop.IsVisible = !noBattery;
         BadgeChip.IsVisible = noBattery;
+    }
+
+    private void UpdateTimeDisplay()
+    {
+        string remaining = GetBatteryTimeText(_displayBattery, _batteryAge.Elapsed);
+        if (_displayBattery is not { HasBattery: true } && _perfProvider?.Invoke()?.Watts is { } watts)
+            remaining = Localization.PowerDraw(watts);
+        string full = $"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} · {remaining}";
+        var probe = new TextBlock
+        {
+            Text = full, FontFamily = DateTimeText.FontFamily,
+            FontSize = DateTimeText.FontSize, FontWeight = DateTimeText.FontWeight,
+            FontFeatures = DateTimeText.FontFeatures,
+        };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        DateTimeText.Text = probe.DesiredSize.Width <= DateTimeText.Bounds.Width ? full : remaining;
+    }
+
+    private static string GetBatteryTimeText(BatterySnapshot? snap, TimeSpan age)
+    {
+        if (snap is not { HasBattery: true }) return Localization.BatteryAbsent;
+        if (snap.Charging) return Localization.BatteryCharging;
+        if (snap.AcOnline) return snap.Percent >= 99 ? Localization.FullChargeTitle : Localization.BatteryExternalPower;
+
+        var remaining = snap.EstimatedRemaining;
+        // Some firmware only reports power: use remaining energy / discharge watts as an estimate.
+        if (remaining is null && snap.RateWatts is < 0 && double.IsFinite(snap.RateWatts.Value)
+            && double.IsFinite(snap.RemainingWh) && snap.RemainingWh >= 0)
+        {
+            double hours = snap.RemainingWh / -snap.RateWatts.Value;
+            if (hours < TimeSpan.MaxValue.TotalHours)
+                remaining = TimeSpan.FromHours(hours);
+        }
+        if (remaining is null || remaining < TimeSpan.Zero || remaining.Value.TotalMinutes > int.MaxValue)
+            return Localization.BatteryTimeUnknown;
+        return Localization.BatteryTimeRemaining(remaining.Value > age ? remaining.Value - age : TimeSpan.Zero);
     }
 
     // ---------------- 插件适配器药丸 ----------------
@@ -770,11 +876,14 @@ public partial class HudWindow : Window
 
     private void ShowPositioned()
     {
+        _hasInteracted = false;
         PositionTopCenter();
         _inputRegion.Update();
 
         if (!IsVisible)
             Show();
+
+        RestartTimeout();
 
         PositionTopCenter();
         Dispatcher.UIThread.Post(() =>
@@ -797,7 +906,7 @@ public partial class HudWindow : Window
 
     private void TogglePanel()
     {
-        if (_panelBusy)
+        if (_panelBusy || _dismissing)
             return;
 
         if (_panelOpen)
@@ -808,6 +917,7 @@ public partial class HudWindow : Window
 
     private async Task OpenPanelAsync()
     {
+        var ct = BeginPanelTransition();
         _panelBusy = true;
         _panelOpen = true;
 
@@ -823,20 +933,23 @@ public partial class HudWindow : Window
         try
         {
             await Task.WhenAll(
-                HudAnimations.PanelExpand().RunAsync(Pill),
-                HudAnimations.PanelFadeIn().RunAsync(PerfPanel),
-                HudAnimations.NumFadeOut().RunAsync(NumHost));
+                HudAnimations.PanelExpand().RunAsync(Pill, ct),
+                HudAnimations.PanelFadeIn().RunAsync(PerfPanel, ct),
+                HudAnimations.NumFadeOut().RunAsync(NumHost, ct));
         }
         catch (OperationCanceledException)
         {
+            return;
         }
 
+        if (ct.IsCancellationRequested) return;
         NumHost.Opacity = 0;
         _panelBusy = false;
     }
 
     private async Task ClosePanelAsync()
     {
+        var ct = BeginPanelTransition();
         _panelBusy = true;
         _panelOpen = false;
         StopPanelTimer();
@@ -847,14 +960,16 @@ public partial class HudWindow : Window
         try
         {
             await Task.WhenAll(
-                HudAnimations.PanelContract().RunAsync(Pill),
-                HudAnimations.PanelFadeOut().RunAsync(PerfPanel),
-                HudAnimations.NumFadeIn().RunAsync(NumHost));
+                HudAnimations.PanelContract().RunAsync(Pill, ct),
+                HudAnimations.PanelFadeOut().RunAsync(PerfPanel, ct),
+                HudAnimations.NumFadeIn().RunAsync(NumHost, ct));
         }
         catch (OperationCanceledException)
         {
+            return;
         }
 
+        if (ct.IsCancellationRequested) return;
         PerfPanel.IsVisible = false;
         NumHost.Opacity = 1;
         _panelBusy = false;
@@ -862,6 +977,10 @@ public partial class HudWindow : Window
 
     private void ResetPanel()
     {
+        _singleClickTimer.Stop();
+        _panelCts?.Cancel();
+        _dismissCts?.Cancel();
+        _dismissing = false;
         _panelOpen = false;
         _panelBusy = false;
         StopPanelTimer();
@@ -870,6 +989,14 @@ public partial class HudWindow : Window
         SquareBoltIcon.IsVisible = true;
         SquarePerfIcon.IsVisible = false;
         NumHost.Opacity = 1;
+    }
+
+    private CancellationToken BeginPanelTransition()
+    {
+        _panelCts?.Cancel();
+        _panelCts?.Dispose();
+        _panelCts = new CancellationTokenSource();
+        return _panelCts.Token;
     }
 
     private void StartPanelTimer()

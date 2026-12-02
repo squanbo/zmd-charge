@@ -19,6 +19,8 @@ namespace EndfieldCharge.Settings;
 public partial class SettingsWindow : Window
 {
     private readonly HudWindow _hud;
+    private double _legacyDurationSeconds;
+    private AppSettings _savedSettings;
 
     // 当前选中的全局快捷键（未保存也生效于预览）
     private uint _hotkeyModifiers;
@@ -30,6 +32,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
 
         _hud = hud;
+        _savedSettings = settings;
+        Closed += (_, _) => _hud.ApplySettings(_savedSettings);
 
         // 窗口图标
         try
@@ -60,11 +64,10 @@ public partial class SettingsWindow : Window
             if (e.Property == RangeBase.ValueProperty)
                 ScaleValue.Text = ScaleSlider.Value.ToString("F2");
         };
-        DurationSlider.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == RangeBase.ValueProperty)
-                DurationValue.Text = $"{DurationSlider.Value:F1}s";
-        };
+        UnclickedNeverCheck.IsCheckedChanged += (_, _) =>
+            UnclickedTimeoutInput.IsEnabled = UnclickedNeverCheck.IsChecked != true;
+        ClickedNeverCheck.IsCheckedChanged += (_, _) =>
+            ClickedTimeoutInput.IsEnabled = ClickedNeverCheck.IsChecked != true;
         BounceSlider.PropertyChanged += (_, e) =>
         {
             if (e.Property == RangeBase.ValueProperty)
@@ -151,7 +154,10 @@ public partial class SettingsWindow : Window
         TabNotificationsText.Text = Localization.TabNotifications;
         TabAboutText.Text = Localization.TabAbout;
         LabelScale.Text = Localization.LabelScale;
-        LabelDuration.Text = Localization.LabelDuration;
+        UnclickedTimeoutLabel.Text = Localization.UnclickedTimeout;
+        ClickedTimeoutLabel.Text = Localization.ClickedTimeout;
+        UnclickedNeverCheck.Content = ClickedNeverCheck.Content = Localization.NeverTimeout;
+        TimeoutDescriptionText.Text = Localization.TimeoutDescription;
         LabelPosition.Text = Localization.LabelPosition;
         LabelMonitor.Text = Localization.LabelMonitor;
         LabelLanguage.Text = Localization.LabelLanguage;
@@ -241,7 +247,16 @@ public partial class SettingsWindow : Window
     private void LoadSettings(AppSettings s)
     {
         ScaleSlider.Value = s.GlobalScale;
-        DurationSlider.Value = s.DisplayDurationSeconds;
+        _legacyDurationSeconds = s.DisplayDurationSeconds;
+        double unclicked = s.UnclickedTimeoutSeconds ?? s.DisplayDurationSeconds;
+        UnclickedNeverCheck.IsChecked = unclicked == 0;
+        UnclickedTimeoutInput.Value = double.IsFinite(unclicked) && unclicked > 0
+            ? (decimal)Math.Clamp(unclicked, 1, 3600) : 6;
+        UnclickedTimeoutInput.IsEnabled = unclicked != 0;
+        ClickedNeverCheck.IsChecked = s.ClickedTimeoutSeconds == 0;
+        ClickedTimeoutInput.Value = double.IsFinite(s.ClickedTimeoutSeconds) && s.ClickedTimeoutSeconds > 0
+            ? (decimal)Math.Clamp(s.ClickedTimeoutSeconds, 1, 3600) : 30;
+        ClickedTimeoutInput.IsEnabled = s.ClickedTimeoutSeconds != 0;
         BounceSlider.Value = s.BounceStrength;
         RippleIntensitySlider.Value = s.RippleIntensity;
         RippleSpreadSlider.Value = s.RippleSpread;
@@ -281,7 +296,9 @@ public partial class SettingsWindow : Window
     private AppSettings CollectSettings() => new()
     {
         GlobalScale = Math.Round(ScaleSlider.Value, 2),
-        DisplayDurationSeconds = Math.Round(DurationSlider.Value, 1),
+        DisplayDurationSeconds = _legacyDurationSeconds,
+        UnclickedTimeoutSeconds = UnclickedNeverCheck.IsChecked == true ? 0 : (double)(UnclickedTimeoutInput.Value ?? 6),
+        ClickedTimeoutSeconds = ClickedNeverCheck.IsChecked == true ? 0 : (double)(ClickedTimeoutInput.Value ?? 30),
         BounceStrength = Math.Round(BounceSlider.Value, 3),
         RippleIntensity = Math.Round(RippleIntensitySlider.Value, 2),
         RippleSpread = Math.Round(RippleSpreadSlider.Value, 2),
@@ -332,7 +349,7 @@ public partial class SettingsWindow : Window
         // 用当前滑块值构造参数，无需保存即可预览效果
         var options = new AnimationOptions
         {
-            DurationSeconds = Math.Clamp(DurationSlider.Value, 3d, 10d),
+            DurationSeconds = Math.Clamp(_legacyDurationSeconds, 3d, 10d),
             BounceStrength = Math.Clamp(BounceSlider.Value, 0d, 0.5d),
             RippleIntensity = Math.Clamp(RippleIntensitySlider.Value, 0d, 2d),
             RippleSpread = Math.Clamp(RippleSpreadSlider.Value, 0.5d, 1.5d),
@@ -352,6 +369,7 @@ public partial class SettingsWindow : Window
 
         try
         {
+            _hud.ApplySettings(CollectSettings());
             switch (PreviewModeCombo.SelectedIndex)
             {
                 case 1:
@@ -382,6 +400,7 @@ public partial class SettingsWindow : Window
     private void OnSave(object? sender, RoutedEventArgs e)
     {
         var settings = CollectSettings();
+        _savedSettings = settings;
         SettingsManager.Save(settings);
 
         // 处理开机自启

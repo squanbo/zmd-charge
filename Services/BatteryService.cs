@@ -44,8 +44,8 @@ public static class BatteryService
             AcOnline: s.AcOnLine != 0,
             Charging: s.Charging != 0)
         {
-            RateWatts = s.Rate == 0 ? null : s.Rate / 1000.0,
-            EstimatedRemaining = s.EstimatedTime is 0 or 0x80000000
+            RateWatts = s.Rate is 0 or int.MinValue ? null : s.Rate / 1000.0,
+            EstimatedRemaining = s.EstimatedTime == 0 || s.EstimatedTime >= 0x80000000
                 ? null
                 : TimeSpan.FromSeconds(s.EstimatedTime),
             // powrprof 不提供设计容量，健康度仅 WMI 路径可读
@@ -59,7 +59,7 @@ public static class BatteryService
         {
             using var searcher = new ManagementObjectSearcher(
                 "root\\CIMV2",
-                "SELECT EstimatedChargeRemaining, FullChargeCapacity, DesignCapacity, BatteryStatus FROM Win32_Battery");
+                "SELECT EstimatedChargeRemaining, FullChargeCapacity, DesignCapacity, BatteryStatus, EstimatedRunTime FROM Win32_Battery");
 
             foreach (ManagementObject mo in searcher.Get())
             {
@@ -75,6 +75,7 @@ public static class BatteryService
 
                 // BatteryStatus: 2 = 正在充电, 1 = 放电, 其他见 WMI 文档
                 ushort status = ReadUInt16(mo["BatteryStatus"]) ?? 0;
+                uint? runtime = ReadUInt32(mo["EstimatedRunTime"]);
 
                 return new BatterySnapshot(
                     RemainingWh: remainingWh,
@@ -83,6 +84,8 @@ public static class BatteryService
                     AcOnline: status is 2 or 6 or 7 or 8 or 9,
                     Charging: status is 2 or 6 or 7 or 8 or 9)
                 {
+                    EstimatedRemaining = runtime is > 0 and < 71582788
+                        ? TimeSpan.FromMinutes(runtime.Value) : null,
                     DesignCapacityWh = designMwh.HasValue && designMwh > 0
                         ? designMwh.Value / 1000.0
                         : null,

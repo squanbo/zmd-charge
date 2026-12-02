@@ -428,7 +428,7 @@ internal static class HudAnimations
         a.Children.Add(KF(MapCue(o, tin), KS_In, Op(0), TY(14)));
         a.Children.Add(KF(MapCue(o, tready), KS_Out, Op(1), TY(0)));
         a.Children.Add(KF(MapCue(o, THoldC), KS_In, Op(1), TY(0)));
-        a.Children.Add(KF(MapCue(o, TClose), KS_In, Op(0), TY(0)));
+        a.Children.Add(KF(MapCue(o, TClose), KS_In, Op(1), TY(0)));
         return a;
     }
 
@@ -443,7 +443,7 @@ internal static class HudAnimations
         a.Children.Add(KF(MapCueSimple(o, tin), KS_In, Op(0), TY(14)));
         a.Children.Add(KF(MapCueSimple(o, tready), KS_Out, Op(1), TY(0)));
         a.Children.Add(KF(MapCueSimple(o, TSimpleHold), KS_In, Op(1), TY(0)));
-        a.Children.Add(KF(MapCueSimple(o, TSimpleClose), KS_In, Op(0), TY(0)));
+        a.Children.Add(KF(MapCueSimple(o, TSimpleClose), KS_In, Op(1), TY(0)));
         return a;
     }
 

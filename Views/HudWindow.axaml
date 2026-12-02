@@ -189,8 +189,7 @@
                    Foreground="White"/>
       </StackPanel>
 
-      <!-- ========== 数字态：瘦长布局——方块+Wh 靠左，% + 徽章 靠右，中间留空 ==========
-           NumHost 与 Pill 等宽，* 列撑出中间约 55% 空白 -->
+      <!-- 日期时间与预计续航靠左，百分比与徽章靠右。 -->
       <Grid x:Name="NumHost"
             Width="560"
             HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -202,30 +201,21 @@
           <ColumnDefinition Width="32"/>    <!-- 左内边距（电标/数字离左边远一点） -->
           <ColumnDefinition Width="18"/>    <!-- 方块占位（方块由 BoltIcon 提供） -->
           <ColumnDefinition Width="14"/>    <!-- 间隙（文字离 bolt 图标略远） -->
-          <ColumnDefinition Width="Auto"/>  <!-- Wh 组 -->
-          <ColumnDefinition Width="*"/>     <!-- 中间留空 -->
+          <ColumnDefinition Width="*"/>     <!-- 日期与续航：按实际可用宽度选择内容 -->
+          <ColumnDefinition Width="14"/>    <!-- 与百分比的间隙 -->
           <ColumnDefinition Width="Auto"/>  <!-- 百分比 -->
           <ColumnDefinition Width="14"/>    <!-- 间隙 -->
           <ColumnDefinition Width="Auto"/>  <!-- 徽章 -->
           <ColumnDefinition Width="5"/>     <!-- 右内边距（徽章贴右但不完全贴死） -->
         </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Column="3" Orientation="Horizontal"
-                    VerticalAlignment="Center" Spacing="2">
-          <!-- 主数值：笔记本是剩余 mWh，台式机是估算功耗 W -->
-          <TextBlock x:Name="WhValueText"
-                     Text="0.0"
-                     FontFamily="{DynamicResource Hud.FontFamilyNumeric}"
-                     FontSize="26" FontWeight="Medium"
-                     Foreground="White"/>
-          <!-- 单位：笔记本是 /满电 mWh，台式机是 W -->
-          <TextBlock x:Name="WhMaxText"
-                     Text="/0.0"
-                     FontFamily="{DynamicResource Hud.FontFamilyNumeric}"
-                     FontSize="14" FontWeight="Medium"
-                     Foreground="White" Opacity="0.55"
-                     VerticalAlignment="Center"/>
-        </StackPanel>
+        <TextBlock x:Name="DateTimeText" Grid.Column="3"
+                   Text="--"
+                   FontFamily="{DynamicResource Hud.FontFamilyNumeric}"
+                   FontFeatures="tnum"
+                   FontSize="17" FontWeight="Medium"
+                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" Foreground="White"/>
 
         <StackPanel Grid.Column="5" Orientation="Horizontal"
                     VerticalAlignment="Center" Spacing="1">
