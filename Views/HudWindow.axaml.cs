@@ -63,6 +63,7 @@ public partial class HudWindow : Window
 
     /// <summary>本轮展示的插件适配器药丸（主药丸之外，一适配器一粒）。</summary>
     private readonly List<Border> _extraPills = [];
+    private readonly WindowsHudRegion _inputRegion;
 
     /// <summary>本轮播放已过去的墙钟时间：判断开场是否走完、是否还在 C 态停留段。</summary>
     private readonly Stopwatch _playClock = new();
@@ -84,14 +85,12 @@ public partial class HudWindow : Window
         _perfProvider = perfProvider;
         _isDesktop = isDesktop;
         InitializeComponent();
+        _inputRegion = new WindowsHudRegion(this, GetRegionShapes);
 
         TagLineText.Text = Localization.TagLine;
         TitleText.Text = Localization.TitleMode;
 
-        // 只有可见内容（胶囊 / 数字层 / 附加药丸）响应点击与手型光标，挂在内容根上而不是 Window：
-        // 透明的空白区不再冒泡到窗口，否则整块不可见区域都成了挡板（issue #11）。
-        // 注意不能挂在 Pill 上——数字态 NumHost 是 Pill 的兄弟节点且盖在它上面，
-        // 挂在 Pill 会让"点数字没反应"。
+        // 原生窗口区域负责将空白处的点击交给下层窗口；此处保留数字层的冒泡点击。
         HudStack.Cursor = new Cursor(StandardCursorType.Hand);
         HudStack.PointerPressed += (_, _) => TogglePanel();
 
@@ -112,7 +111,7 @@ public partial class HudWindow : Window
         _animOptions = AnimationOptions.FromSettings(settings);
 
         // 全局缩放
-        GlobalScale.RenderTransform = new ScaleTransform(settings.GlobalScale, settings.GlobalScale);
+        Width = Root.Width = GlobalScale.Width = 560 * settings.GlobalScale;
 
         // 更新本地化文本（可能语言变了）
         TagLineText.Text = Localization.TagLine;
@@ -772,6 +771,7 @@ public partial class HudWindow : Window
     private void ShowPositioned()
     {
         PositionTopCenter();
+        _inputRegion.Update();
 
         if (!IsVisible)
             Show();
@@ -781,6 +781,17 @@ public partial class HudWindow : Window
         {
             PositionTopCenter();
         }, DispatcherPriority.Loaded);
+    }
+
+    private IEnumerable<(Visual Visual, double Radius)> GetRegionShapes()
+    {
+        yield return (Pill, Pill.CornerRadius.TopLeft);
+        // 开场时只有圆形电标可见；之后电标位于胶囊内部。
+        yield return (BoltIcon, BoltIcon.Bounds.Width / 2);
+        foreach (var pill in _extraPills)
+            yield return (pill, pill.CornerRadius.TopLeft);
+        if (FpsText.IsVisible)
+            yield return (FpsText, 0);
     }
     // ---------------- 性能面板：点击胶囊 ⇄ 圆角矩形形变（来自 dev） ----------------
 

@@ -26,27 +26,15 @@
     </ResourceDictionary>
   </Window.Resources>
 
-  <!-- 胶囊是固定尺寸的"灵动岛"（560×60），整段动画宽度不变，
-       只有 CornerRadius 在全圆(30) ↔ 圆角矩形(12) 之间过渡。
-       ScaleHost 收尾整体缩放。
-       窗口高度自适应（SizeToContent）：主药丸 + 下方每个适配器一粒药丸。
-
-       窗口尺寸必须紧贴可见内容，否则多出来的透明区域会变成一块看不见的挡板，
-       抢走底下窗口的鼠标（issue #11）：
-       · 宽度 = 560 × GlobalScale 0.8 = 448，与渲染后的胶囊等宽；
-       · 上下不再留 35 边距，胶囊位置改由 PositionTopCenter 补偿。 -->
+  <!-- Viewbox 将全局缩放计入布局尺寸，窗口宽度随设置同步。
+       WindowsHudRegion 进一步排除圆角、药丸间隙及动画期间的透明区域。 -->
   <Grid x:Name="Root" Width="448">
     <StackPanel x:Name="HudStack"
                 Orientation="Vertical"
                 HorizontalAlignment="Center" VerticalAlignment="Top"
                 Margin="0">
-    <!-- 全局缩放 0.8：整个 HUD 缩小 20% -->
-    <Grid x:Name="GlobalScale"
-          HorizontalAlignment="Center"
-          RenderTransformOrigin="50%,50%">
-      <Grid.RenderTransform>
-        <ScaleTransform ScaleX="0.8" ScaleY="0.8"/>
-      </Grid.RenderTransform>
+    <Viewbox x:Name="GlobalScale" Width="448" Stretch="Uniform"
+             HorizontalAlignment="Center">
 
       <StackPanel Orientation="Vertical" Spacing="10" HorizontalAlignment="Center">
 
@@ -382,7 +370,7 @@
     <StackPanel x:Name="ExtraPillsHost" Orientation="Vertical" Spacing="10"/>
 
       </StackPanel>
-	    </Grid>
+	    </Viewbox>
     </StackPanel>
 
 	    <!-- FPS 调试计数器（仅 show-fps 参数时可见） -->

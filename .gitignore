@@ -65,6 +65,7 @@ ISCC*.log
 setup_*.exe
 
 # ---------- 日志 / 临时 ----------
+.gpt/
 *.log
 *.tmp
 *.temp
